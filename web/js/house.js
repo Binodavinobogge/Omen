@@ -84,3 +84,30 @@ export const OUTDOOR = {
 
 // Bounding box della casa (per centrare la camera)
 export const HOUSE_BOUNDS = { x: 0, z: 0, w: 12, d: 10 };
+
+// Posti speciali: quando il modello allenato riconosce un'etichetta (es. "divano"),
+// gli omini di quella stanza vanno in questi punti e assumono la posa indicata.
+// rot = direzione in cui guarda la persona (radianti, 0 = verso sud / +z).
+export const SPOTS = {
+  soggiorno: {
+    divano:   [{ x: 8.0, z: 3.62, rot: Math.PI, pose: 'sit', y: 0.6 }, { x: 9.0, z: 3.62, rot: Math.PI, pose: 'sit', y: 0.6 }, { x: 8.5, z: 3.62, rot: Math.PI, pose: 'sit', y: 0.6 }],
+    poltrona: [{ x: 11.3, z: 2.4, rot: -Math.PI / 2, pose: 'sit', y: 0.55 }],
+  },
+  camera: {
+    letto:     [{ x: 2.05, z: 1.5, rot: 0, pose: 'lie', y: 0.62 }, { x: 2.95, z: 1.5, rot: 0, pose: 'lie', y: 0.62 }],
+    scrivania: [{ x: 4.0, z: 2.6, rot: Math.PI / 2, pose: 'sit', y: 0.5 }],
+  },
+  cucina: {
+    tavolo: [{ x: 4.3, z: 6.4, rot: Math.PI / 2, pose: 'sit', y: 0.52 }, { x: 5.7, z: 7.2, rot: -Math.PI / 2, pose: 'sit', y: 0.52 },
+             { x: 4.3, z: 7.2, rot: Math.PI / 2, pose: 'sit', y: 0.52 }, { x: 5.7, z: 6.4, rot: -Math.PI / 2, pose: 'sit', y: 0.52 }],
+  },
+  bagno: {
+    vasca: [{ x: 0.85, z: 6.9, rot: 0, pose: 'lie', y: 0.35 }],
+  },
+};
+
+// Come raccontare un'etichetta a parole
+export const LABEL_TEXT = {
+  divano: 'sul divano', poltrona: 'in poltrona', letto: 'a letto', scrivania: 'alla scrivania',
+  tavolo: 'al tavolo', vasca: 'nella vasca', gatto: 'il gatto', cane: 'il cane',
+};

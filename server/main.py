@@ -20,13 +20,16 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+from .training import Trainer, sample_from_latest
+
 log = logging.getLogger("omen")
+logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB_DIR = Path(os.getenv("WEB_DIR", ROOT / "web"))
 DATA_DIR = Path(os.getenv("DATA_DIR", ROOT / "data"))
-RUVIEW_URL = os.getenv("RUVIEW_URL", "http://192.168.1.254:3100").rstrip("/")
+RUVIEW_URL = os.getenv("RUVIEW_URL", "http://127.0.0.1:3100").rstrip("/")
 POLL_INTERVAL = float(os.getenv("POLL_INTERVAL", "1.0"))
 # Secondi in cui uno stato deve restare uguale prima di diventare "ufficiale":
 # evita che una stanza lampeggi acceso/spento per un rilevamento instabile.
@@ -38,6 +41,11 @@ MAPPING_FILE = DATA_DIR / "mapping.json"
 EVENTS_FILE = DATA_DIR / "events.jsonl"
 DEFAULT_MAPPING = {"1": "soggiorno"}
 KNOWN_ROOMS = {"soggiorno", "cucina", "camera", "bagno", "ingresso"}
+SAMPLE_HZ = float(os.getenv("SAMPLE_HZ", "10"))
+# etichette con un significato speciale per l'app
+EMPTY_LABELS = {"vuoto", "vuota", "nessuno", "empty"}
+PET_LABELS = {"gatto", "cane", "cat", "dog"}
+MIN_CONFIDENCE = float(os.getenv("MIN_CONFIDENCE", "0.55"))
 
 
 def read_token() -> str:
@@ -78,6 +86,7 @@ class Hub:
         self.last_ok = 0.0
         self._pending: dict[str, tuple[tuple, float]] = {}
         self._subscribers: set[asyncio.Queue] = set()
+        self.trainer = Trainer(DATA_DIR)
 
     # ---------- persistenza ----------
     def _load_mapping(self) -> dict[str, str]:
@@ -125,6 +134,11 @@ class Hub:
                 for n in self.nodes
             ],
             "mapping": self.mapping,
+            "training": {
+                "recording": self.trainer.recording_status(),
+                "prediction": {str(k): v for k, v in self.trainer.prediction.items()},
+                "models": sorted(self.trainer.models),
+            },
         }
 
     def broadcast(self, msg: dict) -> None:
@@ -159,10 +173,24 @@ class Hub:
                     people = 1
                 if people > 0 and motion == "absent":
                     motion = "still"
-            new = (online, motion, people)
+            activity, pet = None, None
+            pred = self.trainer.prediction.get(int(node_id)) if online and node_id.isdigit() else None
+            if pred and pred["confidence"] >= MIN_CONFIDENCE:
+                label = pred["label"]
+                if label in EMPTY_LABELS:
+                    people, motion = 0, "absent"
+                elif label in PET_LABELS:
+                    pet, people = label, 0
+                else:
+                    activity = label
+                    people = max(1, people)
+                    if motion == "absent":
+                        motion = "still"
+            new = (online, motion, people, activity, pet)
 
             current = self.rooms.get(room)
-            cur_tuple = (current["online"], current["motion"], current["people"]) if current else None
+            cur_tuple = (current["online"], current["motion"], current["people"],
+                         current.get("activity"), current.get("pet")) if current else None
             if cur_tuple == new:
                 self._pending.pop(room, None)
                 continue
@@ -178,7 +206,8 @@ class Hub:
 
             prev_people = current["people"] if current else 0
             self.rooms[room] = {"room": room, "node_id": int(node_id) if node_id.isdigit() else node_id,
-                                "online": online, "motion": motion, "people": people, "since": now}
+                                "online": online, "motion": motion, "people": people,
+                                "activity": activity, "pet": pet, "since": now}
             changed = True
             if current is not None:
                 self._emit_room_event(room, current, self.rooms[room], prev_people)
@@ -193,6 +222,11 @@ class Hub:
         base = {"ts": time.time(), "room": room, "people": new["people"]}
         if old["online"] != new["online"]:
             self.add_event({**base, "kind": "sensor_online" if new["online"] else "sensor_offline"})
+            return
+        if new.get("pet") and not old.get("pet"):
+            self.add_event({**base, "kind": "pet", "label": new["pet"]})
+        if new.get("activity") and new.get("activity") != old.get("activity"):
+            self.add_event({**base, "kind": "activity", "label": new["activity"]})
             return
         if prev_people == 0 and new["people"] > 0:
             self.add_event({**base, "kind": "enter"})
@@ -233,13 +267,48 @@ async def poll_loop() -> None:
             await asyncio.sleep(POLL_INTERVAL)
 
 
+async def sample_loop() -> None:
+    """Legge i dati grezzi del sensore (~10 al secondo) solo quando servono:
+    durante una registrazione o se c'è almeno un modello addestrato."""
+    tr = hub.trainer
+    last_predict = last_status = 0.0
+    async with httpx.AsyncClient(timeout=3.0) as client:
+        while True:
+            if not tr.recording and not tr.models:
+                await asyncio.sleep(1.0)
+                continue
+            token = read_token()
+            headers = {"Authorization": f"Bearer {token}"} if token else {}
+            try:
+                r = await client.get(f"{RUVIEW_URL}/api/v1/sensing/latest", headers=headers)
+                r.raise_for_status()
+                was_recording = tr.recording is not None
+                tr.add_samples(sample_from_latest(r.json()))
+                now = time.time()
+                if was_recording and tr.recording is None:
+                    hub.broadcast(hub.snapshot())  # registrazione finita
+                if tr.models and now - last_predict >= 1.0:
+                    last_predict = now
+                    await asyncio.to_thread(tr.predict)
+                    hub.apply_nodes(hub.nodes)
+                    hub.broadcast(hub.snapshot())
+                elif tr.recording and now - last_status >= 1.0:
+                    last_status = now
+                    hub.broadcast(hub.snapshot())
+            except Exception as exc:
+                log.debug("sample_loop: %s", exc)
+                await asyncio.sleep(1.0)
+            await asyncio.sleep(1.0 / SAMPLE_HZ)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     if not read_token():
         log.warning("Nessun token RuView: imposta RUVIEW_TOKEN o RUVIEW_TOKEN_FILE")
-    task = asyncio.create_task(poll_loop())
+    tasks = [asyncio.create_task(poll_loop()), asyncio.create_task(sample_loop())]
     yield
-    task.cancel()
+    for t in tasks:
+        t.cancel()
 
 
 app = FastAPI(title="Omen", lifespan=lifespan, docs_url=None, redoc_url=None)
@@ -281,6 +350,65 @@ async def put_mapping(request: Request):
     hub.apply_nodes(hub.nodes)
     hub.broadcast(hub.snapshot())
     return {"mapping": clean}
+
+
+# ---------- allenamento ----------
+def _train_info() -> dict:
+    tr = hub.trainer
+    return {"dataset": tr.dataset(), "reports": {str(k): v for k, v in tr.reports.items()},
+            "recording": tr.recording_status(),
+            "prediction": {str(k): v for k, v in tr.prediction.items()},
+            "nodes": [n.get("node_id") for n in hub.nodes], "mapping": hub.mapping}
+
+
+@app.get("/api/train")
+async def train_info():
+    return _train_info()
+
+
+@app.post("/api/train/record")
+async def train_record(request: Request):
+    body = await request.json()
+    try:
+        hub.trainer.start_recording(int(body["node_id"]), str(body["label"]), float(body.get("seconds", 60)))
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(400, str(exc))
+    hub.broadcast(hub.snapshot())
+    return _train_info()
+
+
+@app.post("/api/train/stop")
+async def train_stop():
+    hub.trainer.stop_recording()
+    hub.broadcast(hub.snapshot())
+    return _train_info()
+
+
+@app.post("/api/train/fit")
+async def train_fit(request: Request):
+    body = await request.json()
+    try:
+        report = await asyncio.to_thread(hub.trainer.train, int(body["node_id"]))
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(400, str(exc))
+    return {"report": report, **_train_info()}
+
+
+@app.delete("/api/train/label")
+async def train_delete_label(node_id: int, label: str):
+    try:
+        hub.trainer.delete_label(node_id, label)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    return _train_info()
+
+
+@app.delete("/api/train/model")
+async def train_delete_model(node_id: int):
+    hub.trainer.delete_model(node_id)
+    hub.apply_nodes(hub.nodes)
+    hub.broadcast(hub.snapshot())
+    return _train_info()
 
 
 @app.get("/api/stream")

@@ -50,9 +50,40 @@
     <nav class="tabs" role="tablist">
       <button class="tab active" data-tab="rooms" role="tab">Stanze</button>
       <button class="tab" data-tab="activity" role="tab">Attività</button>
+      <button class="tab" data-tab="train" role="tab">Allena</button>
     </nav>
     <section id="tab-rooms" class="tab-body"><div id="rooms" class="rooms"></div></section>
     <section id="tab-activity" class="tab-body" hidden><ol id="timeline" class="timeline"></ol></section>
+    <section id="tab-train" class="tab-body" hidden>
+      <div class="train">
+        <p class="muted small-lead">Insegna a Omen a riconoscere situazioni tue. Per ogni etichetta registra almeno 1 minuto, poi premi Addestra.</p>
+        <label class="field">Sensore
+          <select id="tr-node"></select>
+        </label>
+        <div class="field">Cosa stai per registrare
+          <div id="tr-chips" class="chips"></div>
+          <input id="tr-label" type="text" maxlength="24" placeholder="oppure scrivi un'etichetta (es. tapis_roulant)" autocomplete="off">
+        </div>
+        <div class="row tight">
+          <label class="field grow">Durata
+            <select id="tr-secs"><option value="30">30 secondi</option><option value="60" selected>1 minuto</option><option value="120">2 minuti</option><option value="300">5 minuti</option></select>
+          </label>
+          <label class="field grow">Parti tra
+            <select id="tr-delay"><option value="5">5 secondi</option><option value="15" selected>15 secondi</option><option value="30">30 secondi</option></select>
+          </label>
+        </div>
+        <button id="tr-rec" class="btn rec">● Registra</button>
+        <div id="tr-progress" class="progress" hidden><div class="bar"><i></i></div><p></p><button id="tr-stop" class="btn ghost small">Ferma</button></div>
+
+        <h4>Esempi registrati</h4>
+        <ul id="tr-data" class="tr-data"></ul>
+        <button id="tr-fit" class="btn">Addestra il modello</button>
+        <div id="tr-report" class="report"></div>
+
+        <h4>Cosa vede adesso</h4>
+        <div id="tr-live" class="live"><p class="muted">Nessun modello addestrato per questo sensore.</p></div>
+      </div>
+    </section>
   </aside>
 
   <dialog id="settings" class="glass">

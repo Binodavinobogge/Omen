@@ -20,6 +20,22 @@ ESP32-S3 (1 per stanza) --UDP CSI--> RuView sensing server --REST + token--> bac
 - **Backend Omen** (Python, FastAPI) interroga RuView ogni secondo con il token, che resta sul server e non arriva mai al browser. Traduce "sensore 1" in "Soggiorno", filtra i cambi di stato instabili, salva la cronologia e manda gli aggiornamenti in tempo reale al browser con Server-Sent Events.
 - **Frontend** (Three.js, niente build step): casa low-poly generata da codice, muri che si abbassano dal lato della camera, luci per stanza, ciclo giorno/notte, personaggi animati, pannello stanze e timeline. Funziona come PWA dal collegamento sulla schermata Home.
 
+## Allenamento personalizzato
+
+RuView da solo distingue solo pochi stati fissi (vuoto, fermo, in movimento). Omen aggiunge un **allenamento tuo**, dalla scheda *Allena* dell'app:
+
+1. scegli il sensore e un'etichetta (`vuoto`, `divano`, `letto`, `tavolo`, `gatto`… o una tua)
+2. premi **Registra**: hai qualche secondo per metterti in posizione, poi Omen salva per 1-2 minuti i dati grezzi del sensore (ampiezza su ogni sottoportante Wi-Fi + le feature di RuView)
+3. ripeti per ogni etichetta e premi **Addestra**
+
+Omen taglia le registrazioni in finestre di 3 secondi, ne ricava ~80 numeri (forma media e variabilità del segnale, energia del movimento, respiro, RSSI) e allena un Random Forest per ogni sensore. La precisione mostrata è misurata sull'ultimo 30% di ogni registrazione, che il modello non ha visto. Da quel momento l'app usa il modello in tempo reale:
+
+- `divano`, `poltrona`, `letto`, `tavolo`, `scrivania` → l'omino va in quel punto e si siede o si sdraia
+- `gatto` (o `cane`) → compare il gatto
+- `vuoto` → la stanza si spegne anche se RuView vede del "rumore"
+
+Le pose sono definite in `SPOTS` dentro [`web/js/house.js`](web/js/house.js).
+
 ## Modalità demo
 
 Senza backend l'app parte da sola in **modalità demo**, con una famiglia simulata che si muove per casa. Si può forzare con `?demo=1`. Così la cartella `web/` può essere pubblicata anche come sito statico (c'è un workflow per GitHub Pages in `.github/workflows/pages.yml`).
@@ -35,15 +51,28 @@ cp ~/ruview-token.txt ./ruview-token.txt   # token di RuView (non finisce su git
 docker compose up -d --build
 ```
 
+Senza il plugin `docker compose`:
+
+```bash
+docker build -t omen .
+docker run -d --name omen --restart unless-stopped --network host \
+  -e RUVIEW_URL=http://127.0.0.1:3100 -e RUVIEW_TOKEN_FILE=/run/secrets/ruview_token \
+  -v "$PWD/data:/data" -v "$PWD/ruview-token.txt:/run/secrets/ruview_token:ro" omen
+```
+
+Per aggiornare dopo un `git pull`: `docker build -t omen . && docker rm -f omen` e poi di nuovo il `docker run`.
+
 Poi apri `http://<ip-del-server>:8088` dal telefono e aggiungilo alla schermata Home.
 
 Variabili utili (in `docker-compose.yml` o in un file `.env`):
 
 | Variabile | Default | Cosa fa |
 |---|---|---|
-| `RUVIEW_URL` | `http://192.168.1.254:3100` | indirizzo del sensing server (deve essere in `SENSING_ALLOWED_HOSTS` di RuView) |
+| `RUVIEW_URL` | `http://127.0.0.1:3100` | indirizzo del sensing server (deve essere in `SENSING_ALLOWED_HOSTS` di RuView) |
 | `HOLD_SECONDS` | `3` | secondi di stabilità prima che un cambio di stato diventi un evento |
 | `POLL_INTERVAL` | `1.0` | ogni quanti secondi leggere RuView |
+| `SAMPLE_HZ` | `10` | campioni grezzi al secondo letti per allenamento e previsione |
+| `MIN_CONFIDENCE` | `0.55` | confidenza minima perché un'etichetta allenata venga mostrata |
 
 ## Personalizzare la casa
 
@@ -55,6 +84,7 @@ Variabili utili (in `docker-compose.yml` o in un file `.env`):
 ```bash
 pip install -r server/requirements.txt
 python tools/fake_ruview.py &                                  # finto RuView su :3100
+curl -X POST 'http://127.0.0.1:3100/scene?name=divano'         # cambia la scena simulata
 RUVIEW_URL=http://127.0.0.1:3100 RUVIEW_TOKEN=test uvicorn server.main:app --port 8088
 ```
 
@@ -66,6 +96,10 @@ RUVIEW_URL=http://127.0.0.1:3100 RUVIEW_TOKEN=test uvicorn server.main:app --por
 | GET | `/api/stream` | aggiornamenti in tempo reale (Server-Sent Events) |
 | GET | `/api/events?limit=100` | cronologia ingressi/uscite |
 | GET/PUT | `/api/mapping` | associazione sensore → stanza |
+| GET | `/api/train` | esempi registrati, risultati e previsione attuale |
+| POST | `/api/train/record` · `/api/train/stop` | avvia (`{node_id, label, seconds}`) o ferma una registrazione |
+| POST | `/api/train/fit` | addestra il modello di un sensore (`{node_id}`) |
+| DELETE | `/api/train/label` · `/api/train/model` | elimina esempi di un'etichetta o il modello |
 | GET | `/api/health` | controllo di salute |
 
 ## Limiti onesti

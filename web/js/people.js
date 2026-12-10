@@ -2,7 +2,7 @@
 // il sensore rileva presenza. Non rappresentano la posizione esatta: il
 // sensore dice "c'è qualcuno qui", noi lo animiamo in modo credibile.
 import * as THREE from 'three';
-import { ROOMS, DOORS } from './house.js';
+import { ROOMS, DOORS, SPOTS } from './house.js';
 import { ringTexture } from './textures.js';
 
 const SHIRTS = ['#e4572e', '#29335c', '#f3a712', '#669bbc', '#a8c686', '#c77dff', '#ef476f', '#06d6a0'];
@@ -78,23 +78,65 @@ export class People {
     this.rooms = new Map(ROOMS.map((r) => [r.id, r]));
   }
 
-  setRoom(roomId, count, motion, instant = false) {
+  setRoom(roomId, count, motion, instant = false, activity = null) {
     const list = this.byRoom.get(roomId) || [];
     this.byRoom.set(roomId, list);
     while (list.length < count) list.push(this._spawn(roomId, instant));
     while (list.length > count) {
       const p = list.pop();
+      this._standUp(p);
       p.state = 'leaving';
       p.target = this._doorPoint(roomId);
       this.leaving.push(p);
     }
-    for (const p of list) p.motion = motion;
+    // posti speciali (divano, letto, tavolo...) riconosciuti dal modello allenato
+    const spots = (activity && SPOTS[roomId] && SPOTS[roomId][activity]) || null;
+    list.forEach((p, i) => {
+      p.motion = motion;
+      const spot = spots ? spots[i % spots.length] : null;
+      if (spot !== p.spot) {
+        this._standUp(p);
+        p.spot = spot;
+        if (spot) {
+          p.state = 'toSpot';
+          p.wait = 0;
+          p.target = this._approach(spot);
+          if (instant) this._sitNow(p);
+        }
+      }
+    });
+  }
+
+  _approach(spot) {
+    // punto davanti al posto, da cui "sedersi"
+    const d = spot.pose === 'lie' ? 0.9 : 0.55;
+    return { x: spot.x + Math.sin(spot.rot) * d, z: spot.z + Math.cos(spot.rot) * d };
+  }
+
+  _sitNow(p) {
+    p.group.position.set(p.spot.x, 0, p.spot.z);
+    p.group.rotation.y = p.spot.rot;
+    p.state = 'posed';
+    p.pose = 1;
+  }
+
+  _standUp(p) {
+    if (p.state === 'posed' || p.state === 'toSpot') {
+      if (p.state === 'posed') {
+        const a = this._approach(p.spot);
+        p.group.position.set(a.x, 0, a.z);
+      }
+      p.state = 'idle';
+      p.wait = 0.3;
+      p.target = this._randomPoint(p.roomId, p.group.position);
+    }
+    p.spot = null;
   }
 
   _spawn(roomId, instant) {
     const seed = uid++;
     const c = makeCharacter(seed);
-    const p = { ...c, id: seed, roomId, motion: 'still', state: 'enter', fade: 0, phase: Math.random() * 10, wait: 0, speed: 0.9 + Math.random() * 0.3 };
+    const p = { ...c, id: seed, roomId, motion: 'still', state: 'enter', fade: 0, phase: Math.random() * 10, wait: 0, speed: 0.9 + Math.random() * 0.3, spot: null, pose: 0 };
     const start = instant ? this._randomPoint(roomId) : this._doorPoint(roomId);
     p.group.position.set(start.x, 0, start.z);
     p.target = this._randomPoint(roomId);
@@ -161,7 +203,18 @@ export class People {
       const dx = p.target.x - pos.x, dz = p.target.z - pos.z;
       const dist = Math.hypot(dx, dz);
       let walking = false;
-      if (p.wait > 0) {
+      const posing = p.state === 'posed';
+      p.pose += ((posing ? 1 : 0) - p.pose) * Math.min(1, dt * 4);
+      if (posing) {
+        // si siede / si sdraia scivolando nel posto
+        pos.x += (p.spot.x - pos.x) * Math.min(1, dt * 4);
+        pos.z += (p.spot.z - pos.z) * Math.min(1, dt * 4);
+        let d = p.spot.rot - p.group.rotation.y;
+        d = Math.atan2(Math.sin(d), Math.cos(d));
+        p.group.rotation.y += d * Math.min(1, dt * 6);
+      } else if (p.state === 'toSpot' && dist <= 0.05) {
+        p.state = 'posed';
+      } else if (p.wait > 0) {
         p.wait -= dt;
       } else if (dist > 0.05) {
         const sp = (p.motion === 'moving' || p.state !== 'idle' ? 1 : 0.6) * p.speed;
@@ -173,7 +226,7 @@ export class People {
         diff = Math.atan2(Math.sin(diff), Math.cos(diff));
         p.group.rotation.y += diff * Math.min(1, dt * 8);
         walking = true;
-      } else if (p.state !== 'leaving') {
+      } else if (p.state !== 'leaving' && p.state !== 'toSpot') {
         p.state = 'idle';
         // fermo: resta in posizione più a lungo; in movimento: cambia meta spesso
         p.wait = p.motion === 'moving' ? 0.5 + Math.random() * 1.5 : 4 + Math.random() * 8;
@@ -182,11 +235,18 @@ export class People {
 
       p.phase += dt * (walking ? 9 : 2);
       const swing = walking ? Math.sin(p.phase) * 0.6 : 0;
-      p.legL.rotation.x = swing;
-      p.legR.rotation.x = -swing;
-      p.armL.rotation.x = -swing * 0.8;
-      p.armR.rotation.x = swing * 0.8;
-      p.hips.position.y = 0.78 + (walking ? Math.abs(Math.cos(p.phase)) * 0.04 : Math.sin(p.phase) * 0.008);
+      const k = p.pose;
+      const lie = p.spot && p.spot.pose === 'lie';
+      const sitK = lie ? 0 : k, lieK = lie ? k : 0;
+      p.legL.rotation.x = swing * (1 - k) - 1.45 * sitK;
+      p.legR.rotation.x = -swing * (1 - k) - 1.45 * sitK;
+      p.armL.rotation.x = -swing * 0.8 * (1 - k) - 0.5 * sitK;
+      p.armR.rotation.x = swing * 0.8 * (1 - k) - 0.5 * sitK;
+      p.hips.rotation.x = -Math.PI / 2 * lieK;
+      const seatY = p.spot ? p.spot.y : 0.78;
+      const breathe = Math.sin(p.phase) * 0.008;
+      p.hips.position.y = (0.78 + (walking ? Math.abs(Math.cos(p.phase)) * 0.04 : breathe)) * (1 - k) + (seatY + breathe * 0.5) * k;
+      p.ring.visible = k < 0.5;
       p.ring.scale.setScalar(1 + Math.sin(t * 3 + p.id) * 0.08);
       p.ring.rotation.z = t * 0.5;
     }

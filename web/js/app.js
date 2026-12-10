@@ -1,7 +1,9 @@
 import { HouseScene } from './scene.js';
 import { People } from './people.js';
+import { Pets } from './pets.js';
+import { TrainingUI } from './training-ui.js';
 import { LiveSource, DemoSource } from './data.js';
-import { ROOMS } from './house.js';
+import { ROOMS, LABEL_TEXT } from './house.js';
 
 const $ = (s) => document.querySelector(s);
 const roomById = Object.fromEntries(ROOMS.map((r) => [r.id, r]));
@@ -9,6 +11,9 @@ const ICON_PERSON = '<svg viewBox="0 0 24 24"><circle cx="12" cy="7" r="4" fill=
 
 const view = new HouseScene($('#scene'));
 const people = new People(view.scene, view.blockers);
+const pets = new Pets(view.scene, view.blockers);
+const training = new TrainingUI({ isDemo: () => source?.kind === 'demo', toast: (m) => toast(m) });
+const say = (label) => LABEL_TEXT[label] || label;
 
 let source = null;
 let state = { rooms: {}, nodes: [], mapping: {}, connected: false };
@@ -53,12 +58,14 @@ function onState(s) {
   for (const def of ROOMS) {
     const r = state.rooms[def.id];
     const n = r && r.online ? r.people : 0;
-    people.setRoom(def.id, n, r ? r.motion : 'absent', firstState);
-    view.setRoomState(def.id, r || { people: 0, online: false });
+    people.setRoom(def.id, n, r ? r.motion : 'absent', firstState, r && r.online ? r.activity : null);
+    pets.setPet(def.id, r && r.online ? r.pet : null);
+    view.setRoomState(def.id, r ? { ...r, people: r.people + (r.pet ? 1 : 0) } : { people: 0, online: false });
   }
   firstState = false;
   renderStatus();
   renderRooms();
+  training.onState(state);
 }
 
 function onEvent(e) {
@@ -90,9 +97,11 @@ function renderStatus() {
 function roomStatusText(def, r) {
   if (!r) return 'nessun sensore';
   if (!r.online) return 'sensore offline';
+  if (r.pet && r.people === 0) return `c'è ${say(r.pet)} ${since(r.since)}`;
   if (r.people === 0) return `vuota ${since(r.since)}`;
   const who = r.people === 1 ? '1 persona' : `${r.people} persone`;
-  return `${who} · ${r.motion === 'moving' ? 'in movimento' : 'ferma'} ${since(r.since)}`;
+  const what = r.activity ? say(r.activity) : (r.motion === 'moving' ? 'in movimento' : 'ferma');
+  return `${who} · ${what}${r.pet ? ` · con ${say(r.pet)}` : ''} ${since(r.since)}`;
 }
 
 function renderRooms() {
@@ -101,7 +110,7 @@ function renderRooms() {
   const order = [...ROOMS].sort((a, b) => (state.rooms[b.id]?.people || 0) - (state.rooms[a.id]?.people || 0));
   for (const def of order) {
     const r = state.rooms[def.id];
-    const on = r && r.online && r.people > 0;
+    const on = r && r.online && (r.people > 0 || r.pet);
     const card = document.createElement('div');
     card.className = `room${on ? ' on' : ''}${selected === def.id ? ' selected' : ''}`;
     card.style.setProperty('--c', def.accent);
@@ -121,6 +130,8 @@ function describe(e) {
     case 'leave': return { icon: '←', cls: 'leave', text: `${name} ora è vuota` };
     case 'count': return { icon: '#', cls: 'enter', text: `${name}: ${e.people} ${e.people === 1 ? 'persona' : 'persone'}` };
     case 'moving': return { icon: '≈', cls: 'enter', text: `Movimento in ${name}` };
+    case 'activity': return { icon: '◆', cls: 'enter', text: `${name}: qualcuno ${say(e.label)}` };
+    case 'pet': return { icon: '🐾', cls: 'enter', text: `${say(e.label).replace(/^./, (c) => c.toUpperCase())} è in ${name}` };
     case 'sensor_offline': return { icon: '!', cls: 'alert', text: `Sensore di ${name} offline` };
     case 'sensor_online': return { icon: '✓', cls: 'enter', text: `Sensore di ${name} di nuovo attivo` };
     default: return { icon: '·', cls: '', text: `${name}: ${e.kind}` };
@@ -166,9 +177,10 @@ function renderLabels() {
     }
     const r = state.rooms[def.id];
     const n = r && r.online ? r.people : 0;
-    const html = `<span class="dot"></span>${def.name}${n ? ` <span class="count">${n}</span>` : ''}`;
+    const pet = r && r.online && r.pet ? ' 🐾' : '';
+    const html = `<span class="dot"></span>${def.name}${n ? ` <span class="count">${n}</span>` : ''}${pet}`;
     if (el._html !== html) { el.innerHTML = html; el._html = html; }
-    el.classList.toggle('on', n > 0);
+    el.classList.toggle('on', n > 0 || !!pet);
     el.classList.toggle('moving', n > 0 && r.motion === 'moving');
     el.classList.toggle('offline', !!r && !r.online);
     el.classList.toggle('nosensor', !r);
@@ -200,6 +212,8 @@ document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () 
   document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('active', x === t));
   $('#tab-rooms').hidden = t.dataset.tab !== 'rooms';
   $('#tab-activity').hidden = t.dataset.tab !== 'activity';
+  $('#tab-train').hidden = t.dataset.tab !== 'train';
+  if (t.dataset.tab === 'train') training.refresh();
   $('#panel').classList.remove('collapsed');
 }));
 $('#grip').addEventListener('click', () => $('#panel').classList.toggle('collapsed'));
@@ -285,6 +299,7 @@ function frame(now) {
   last = now;
   const t = now / 1000;
   people.update(dt, t);
+  pets.update(dt, t);
   view.update(dt, t);
   renderLabels();
   requestAnimationFrame(frame);

@@ -3,11 +3,11 @@ services:
     build: .
     container_name: omen
     restart: unless-stopped
-    ports:
-      - "8088:8088"
+    # rete dell'host: così Omen raggiunge RuView su 127.0.0.1 (porta 8088 aperta direttamente)
+    network_mode: host
     environment:
       # Indirizzo del sensing server RuView (deve essere in SENSING_ALLOWED_HOSTS)
-      RUVIEW_URL: ${RUVIEW_URL:-http://192.168.1.254:3100}
+      RUVIEW_URL: ${RUVIEW_URL:-http://127.0.0.1:3100}
       RUVIEW_TOKEN_FILE: /run/secrets/ruview_token
       HOLD_SECONDS: ${HOLD_SECONDS:-3}
     volumes:

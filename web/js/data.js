@@ -62,6 +62,7 @@ export class DemoSource extends Emitter {
       { name: 'B', room: 'cucina', moving: true },
       { name: 'C', room: 'camera', moving: false },
     ];
+    this.cat = { room: 'soggiorno' };
     this.rooms = {};
   }
 
@@ -84,6 +85,10 @@ export class DemoSource extends Emitter {
       }
       if (Math.random() < 0.3) r.moving = !r.moving;
     }
+    if (Math.random() < 0.15) {
+      const opts = ['soggiorno', 'camera', 'cucina', null];
+      this.cat.room = opts[Math.floor(Math.random() * opts.length)];
+    }
     this._recompute(false);
   }
 
@@ -92,10 +97,13 @@ export class DemoSource extends Emitter {
     const next = {};
     for (const id of ROOM_IDS) {
       const here = this.residents.filter((r) => r.room === id);
+      const motion = here.length === 0 ? 'absent' : (here.some((r) => r.moving) ? 'moving' : 'still');
+      const SEAT = { soggiorno: 'divano', cucina: 'tavolo', camera: 'letto' };
       next[id] = {
         room: id, node_id: ROOM_IDS.indexOf(id) + 1, online: true,
-        people: here.length,
-        motion: here.length === 0 ? 'absent' : (here.some((r) => r.moving) ? 'moving' : 'still'),
+        people: here.length, motion,
+        activity: motion === 'still' ? (SEAT[id] || null) : null,
+        pet: this.cat.room === id ? 'gatto' : null,
         since: this.rooms[id]?.since ?? now,
       };
       const prev = this.rooms[id];
@@ -103,6 +111,8 @@ export class DemoSource extends Emitter {
         if (prev.people === 0 && next[id].people > 0) this.emit('event', { ts: now, room: id, kind: 'enter', people: next[id].people });
         else if (prev.people > 0 && next[id].people === 0) this.emit('event', { ts: now, room: id, kind: 'leave', people: 0 });
         else if (prev.people !== next[id].people) this.emit('event', { ts: now, room: id, kind: 'count', people: next[id].people });
+        if (next[id].pet && !prev.pet) this.emit('event', { ts: now, room: id, kind: 'pet', label: 'gatto', people: next[id].people });
+        if (next[id].activity && next[id].activity !== prev.activity) this.emit('event', { ts: now, room: id, kind: 'activity', label: next[id].activity, people: next[id].people });
         if (prev.people !== next[id].people || prev.motion !== next[id].motion) next[id].since = now;
       }
     }
@@ -111,6 +121,7 @@ export class DemoSource extends Emitter {
       type: 'state', connected: true, demo: true, ts: now, rooms: next,
       nodes: ROOM_IDS.map((id, i) => ({ node_id: i + 1, status: 'active', person_count: next[id].people, motion_level: next[id].motion, rssi_dbm: -40 - i * 4 })),
       mapping: Object.fromEntries(ROOM_IDS.map((id, i) => [String(i + 1), id])),
+      training: { recording: null, prediction: {}, models: [] },
     });
   }
 
