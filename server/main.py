@@ -1,0 +1,314 @@
+"""Omen - backend.
+
+Legge lo stato dei sensori dal sensing server di RuView (con il token, che
+resta qui sul server e non arriva mai al browser), lo traduce in "stanze"
+e lo manda al browser in tempo reale con Server-Sent Events.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+import httpx
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+
+log = logging.getLogger("omen")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+
+ROOT = Path(__file__).resolve().parent.parent
+WEB_DIR = Path(os.getenv("WEB_DIR", ROOT / "web"))
+DATA_DIR = Path(os.getenv("DATA_DIR", ROOT / "data"))
+RUVIEW_URL = os.getenv("RUVIEW_URL", "http://192.168.1.254:3100").rstrip("/")
+POLL_INTERVAL = float(os.getenv("POLL_INTERVAL", "1.0"))
+# Secondi in cui uno stato deve restare uguale prima di diventare "ufficiale":
+# evita che una stanza lampeggi acceso/spento per un rilevamento instabile.
+HOLD_SECONDS = float(os.getenv("HOLD_SECONDS", "3"))
+MAX_EVENTS = int(os.getenv("MAX_EVENTS", "500"))
+STALE_SECONDS = float(os.getenv("STALE_SECONDS", "10"))
+
+MAPPING_FILE = DATA_DIR / "mapping.json"
+EVENTS_FILE = DATA_DIR / "events.jsonl"
+DEFAULT_MAPPING = {"1": "soggiorno"}
+KNOWN_ROOMS = {"soggiorno", "cucina", "camera", "bagno", "ingresso"}
+
+
+def read_token() -> str:
+    token = os.getenv("RUVIEW_TOKEN", "").strip()
+    if token:
+        return token
+    token_file = os.getenv("RUVIEW_TOKEN_FILE", "")
+    if token_file and Path(token_file).is_file():
+        return Path(token_file).read_text().strip()
+    return ""
+
+
+def normalize_motion(level: Any) -> str:
+    """Riduce motion_level di RuView a: absent / still / moving."""
+    if isinstance(level, (int, float)):
+        if level >= 0.5:
+            return "moving"
+        return "still" if level > 0.05 else "absent"
+    text = str(level or "").lower()
+    if any(k in text for k in ("moving", "active", "walking")):
+        return "moving"
+    if any(k in text for k in ("still", "present", "sitting")):
+        return "still"
+    return "absent"
+
+
+class Hub:
+    """Tiene lo stato corrente, la cronologia e i client collegati."""
+
+    def __init__(self) -> None:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        self.mapping: dict[str, str] = self._load_mapping()
+        self.events: list[dict] = self._load_events()
+        self.rooms: dict[str, dict] = {}
+        self.nodes: list[dict] = []
+        self.connected = False
+        self.error: str | None = None
+        self.last_ok = 0.0
+        self._pending: dict[str, tuple[tuple, float]] = {}
+        self._subscribers: set[asyncio.Queue] = set()
+
+    # ---------- persistenza ----------
+    def _load_mapping(self) -> dict[str, str]:
+        try:
+            return {str(k): str(v) for k, v in json.loads(MAPPING_FILE.read_text()).items()}
+        except Exception:
+            return dict(DEFAULT_MAPPING)
+
+    def save_mapping(self, mapping: dict[str, str]) -> None:
+        self.mapping = mapping
+        MAPPING_FILE.write_text(json.dumps(mapping, indent=2, ensure_ascii=False))
+
+    def _load_events(self) -> list[dict]:
+        if not EVENTS_FILE.exists():
+            return []
+        lines = EVENTS_FILE.read_text().splitlines()[-MAX_EVENTS:]
+        out = []
+        for line in lines:
+            try:
+                out.append(json.loads(line))
+            except json.JSONDecodeError:
+                pass
+        # riscrive il file tenendo solo gli ultimi eventi
+        EVENTS_FILE.write_text("".join(json.dumps(e) + "\n" for e in out))
+        return out
+
+    def add_event(self, event: dict) -> None:
+        self.events.append(event)
+        self.events = self.events[-MAX_EVENTS:]
+        with EVENTS_FILE.open("a") as f:
+            f.write(json.dumps(event) + "\n")
+        self.broadcast({"type": "event", "event": event})
+
+    # ---------- stream verso il browser ----------
+    def snapshot(self) -> dict:
+        return {
+            "type": "state",
+            "connected": self.connected,
+            "error": self.error,
+            "ts": time.time(),
+            "rooms": self.rooms,
+            "nodes": [
+                {k: n.get(k) for k in ("node_id", "status", "csi_status", "motion_level",
+                                         "person_count", "rssi_dbm")}
+                for n in self.nodes
+            ],
+            "mapping": self.mapping,
+        }
+
+    def broadcast(self, msg: dict) -> None:
+        for q in list(self._subscribers):
+            if q.qsize() < 50:
+                q.put_nowait(msg)
+
+    def subscribe(self) -> asyncio.Queue:
+        q: asyncio.Queue = asyncio.Queue()
+        self._subscribers.add(q)
+        return q
+
+    def unsubscribe(self, q: asyncio.Queue) -> None:
+        self._subscribers.discard(q)
+
+    # ---------- logica stanze ----------
+    def apply_nodes(self, nodes: list[dict]) -> bool:
+        self.nodes = nodes
+        now = time.time()
+        changed = False
+        by_node = {str(n.get("node_id")): n for n in nodes}
+        for node_id, room in self.mapping.items():
+            node = by_node.get(node_id)
+            online = bool(node) and node.get("status") == "active" and node.get("csi_status", "active") == "active"
+            motion = normalize_motion(node.get("motion_level")) if online else "absent"
+            people = 0
+            if online:
+                count = node.get("person_count") or 0
+                valid = node.get("person_count_valid", True)
+                people = int(count) if valid else 0
+                if motion != "absent" and people == 0:
+                    people = 1
+                if people > 0 and motion == "absent":
+                    motion = "still"
+            new = (online, motion, people)
+
+            current = self.rooms.get(room)
+            cur_tuple = (current["online"], current["motion"], current["people"]) if current else None
+            if cur_tuple == new:
+                self._pending.pop(room, None)
+                continue
+            if current is not None:
+                # aspetta che il nuovo stato sia stabile per HOLD_SECONDS
+                pend = self._pending.get(room)
+                if not pend or pend[0] != new:
+                    self._pending[room] = (new, now)
+                    continue
+                if now - pend[1] < HOLD_SECONDS:
+                    continue
+                self._pending.pop(room, None)
+
+            prev_people = current["people"] if current else 0
+            self.rooms[room] = {"room": room, "node_id": int(node_id) if node_id.isdigit() else node_id,
+                                "online": online, "motion": motion, "people": people, "since": now}
+            changed = True
+            if current is not None:
+                self._emit_room_event(room, current, self.rooms[room], prev_people)
+        # stanze non più mappate
+        for room in list(self.rooms):
+            if room not in self.mapping.values():
+                del self.rooms[room]
+                changed = True
+        return changed
+
+    def _emit_room_event(self, room: str, old: dict, new: dict, prev_people: int) -> None:
+        base = {"ts": time.time(), "room": room, "people": new["people"]}
+        if old["online"] != new["online"]:
+            self.add_event({**base, "kind": "sensor_online" if new["online"] else "sensor_offline"})
+            return
+        if prev_people == 0 and new["people"] > 0:
+            self.add_event({**base, "kind": "enter"})
+        elif prev_people > 0 and new["people"] == 0:
+            self.add_event({**base, "kind": "leave"})
+        elif new["people"] != prev_people:
+            self.add_event({**base, "kind": "count"})
+        elif new["motion"] == "moving" and old["motion"] == "still":
+            self.add_event({**base, "kind": "moving"})
+
+
+hub = Hub()
+
+
+async def poll_loop() -> None:
+    headers = {}
+    async with httpx.AsyncClient(timeout=5.0) as client:
+        while True:
+            token = read_token()
+            headers = {"Authorization": f"Bearer {token}"} if token else {}
+            try:
+                r = await client.get(f"{RUVIEW_URL}/api/v1/nodes", headers=headers)
+                r.raise_for_status()
+                nodes = r.json().get("nodes", [])
+                was = hub.connected
+                hub.connected, hub.error, hub.last_ok = True, None, time.time()
+                if hub.apply_nodes(nodes) or not was:
+                    hub.broadcast(hub.snapshot())
+            except Exception as exc:  # rete giù, token sbagliato, ecc.
+                msg = f"{type(exc).__name__}: {exc}"
+                if hub.error != msg:
+                    log.warning("RuView non raggiungibile: %s", msg)
+                if hub.connected and time.time() - hub.last_ok > STALE_SECONDS:
+                    hub.connected = False
+                    hub.apply_nodes([])
+                    hub.broadcast(hub.snapshot())
+                hub.error = msg
+            await asyncio.sleep(POLL_INTERVAL)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    if not read_token():
+        log.warning("Nessun token RuView: imposta RUVIEW_TOKEN o RUVIEW_TOKEN_FILE")
+    task = asyncio.create_task(poll_loop())
+    yield
+    task.cancel()
+
+
+app = FastAPI(title="Omen", lifespan=lifespan, docs_url=None, redoc_url=None)
+
+
+@app.get("/api/health")
+async def health():
+    return {"ok": True, "ruview": hub.connected, "error": hub.error}
+
+
+@app.get("/api/state")
+async def state():
+    return hub.snapshot()
+
+
+@app.get("/api/events")
+async def events(limit: int = 100):
+    return {"events": hub.events[-max(1, min(limit, MAX_EVENTS)):]}
+
+
+@app.get("/api/mapping")
+async def get_mapping():
+    return {"mapping": hub.mapping, "rooms": sorted(KNOWN_ROOMS)}
+
+
+@app.put("/api/mapping")
+async def put_mapping(request: Request):
+    body = await request.json()
+    mapping = body.get("mapping")
+    if not isinstance(mapping, dict):
+        raise HTTPException(400, "mapping deve essere un oggetto {node_id: stanza}")
+    clean: dict[str, str] = {}
+    for k, v in mapping.items():
+        if not str(k).isdigit() or v not in KNOWN_ROOMS:
+            raise HTTPException(400, f"valore non valido: {k} -> {v}")
+        clean[str(k)] = v
+    hub.save_mapping(clean)
+    hub.rooms.clear()
+    hub.apply_nodes(hub.nodes)
+    hub.broadcast(hub.snapshot())
+    return {"mapping": clean}
+
+
+@app.get("/api/stream")
+async def stream(request: Request):
+    q = hub.subscribe()
+
+    async def gen():
+        try:
+            yield f"data: {json.dumps(hub.snapshot())}\n\n"
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    msg = await asyncio.wait_for(q.get(), timeout=15)
+                    yield f"data: {json.dumps(msg)}\n\n"
+                except asyncio.TimeoutError:
+                    yield ": ping\n\n"
+        finally:
+            hub.unsubscribe(q)
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.get("/sw.js")
+async def service_worker():
+    return FileResponse(WEB_DIR / "sw.js", media_type="application/javascript",
+                        headers={"Cache-Control": "no-cache"})
+
+
+app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
