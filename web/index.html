@@ -62,14 +62,17 @@
     <section id="tab-activity" class="tab-body" hidden><ol id="timeline" class="timeline"></ol></section>
     <section id="tab-train" class="tab-body" hidden>
       <div class="train">
-        <p class="muted small-lead">Insegna a Omen a riconoscere situazioni tue. Per ogni etichetta registra almeno 1 minuto, poi premi Addestra.</p>
+        <p class="muted small-lead">Insegna a Omen a riconoscere la tua casa. Registra ogni situazione per almeno 1-2 minuti, poi premi Addestra.</p>
         <label class="field">Sensore
           <select id="tr-node"></select>
         </label>
-        <div class="field">Cosa stai per registrare
+        <div class="field">Situazione
           <div id="tr-chips" class="chips"></div>
-          <input id="tr-label" type="text" maxlength="24" placeholder="oppure scrivi un'etichetta (es. tapis_roulant)" autocomplete="off">
         </div>
+        <div class="field" id="tr-people-field">Quante persone ci sono
+          <div id="tr-people" class="chips"></div>
+        </div>
+        <p id="tr-hint" class="muted small"></p>
         <div class="row tight">
           <label class="field grow">Durata
             <select id="tr-secs"><option value="30">30 secondi</option><option value="60" selected>1 minuto</option><option value="120">2 minuti</option><option value="300">5 minuti</option></select>

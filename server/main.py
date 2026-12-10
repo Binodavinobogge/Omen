@@ -10,6 +10,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -182,9 +183,14 @@ class Hub:
                 elif label in PET_LABELS:
                     pet, people = label, 0
                 else:
-                    activity = label
-                    people = max(1, people)
-                    if motion == "absent":
+                    # etichette con il numero di persone: "divano_2p", "movimento_3p"
+                    m = re.match(r"^(.+)_(\d)p$", label)
+                    base, count = (m.group(1), int(m.group(2))) if m else (label, None)
+                    activity = None if base == "movimento" else base
+                    people = count if count else max(1, people)
+                    if base == "movimento":
+                        motion = "moving"
+                    elif motion == "absent":
                         motion = "still"
             new = (online, motion, people, activity, pet)
 

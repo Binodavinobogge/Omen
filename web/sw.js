@@ -1,5 +1,5 @@
 // Service worker: tiene in cache l'interfaccia, i dati arrivano sempre dalla rete.
-const CACHE = 'omen-v4';
+const CACHE = 'omen-v5';
 const SHELL = ['./', 'index.html', 'css/app.css', 'manifest.webmanifest', 'js/app.js', 'js/scene.js', 'js/people.js',
   'js/data.js', 'js/pets.js', 'js/training-ui.js', 'js/house.js', 'js/textures.js', 'js/furniture.js', 'js/vendor-orbit.js', 'js/vendor/three.module.js',
   'js/vendor/three.core.js', 'icons/icon-192.png'];

@@ -26,13 +26,14 @@ ESP32-S3 (1 per stanza) --UDP CSI--> RuView sensing server --REST + token--> bac
 
 RuView da solo distingue solo pochi stati fissi (vuoto, fermo, in movimento). Omen aggiunge un **allenamento tuo**, dalla scheda *Allena* dell'app:
 
-1. scegli il sensore e un'etichetta (`vuoto`, `divano`, `letto`, `tavolo`, `gatto`… o una tua)
+1. scegli il sensore, la situazione (*Vuoto*, *Sul divano*, *In movimento*, *Solo il gatto*) e, quando serve, quante persone ci sono (1-4)
 2. premi **Registra**: hai qualche secondo per metterti in posizione, poi Omen salva per 1-2 minuti i dati grezzi del sensore (ampiezza su ogni sottoportante Wi-Fi + le feature di RuView)
 3. ripeti per ogni etichetta e premi **Addestra**
 
 Omen taglia le registrazioni in finestre di 3 secondi, ne ricava ~80 numeri (forma media e variabilità del segnale, energia del movimento, respiro, RSSI) e allena un Random Forest per ogni sensore. La precisione mostrata è misurata sull'ultimo 30% di ogni registrazione, che il modello non ha visto. Da quel momento l'app usa il modello in tempo reale:
 
-- `divano`, `poltrona`, `letto`, `tavolo`, `scrivania` → l'omino va in quel punto e si siede o si sdraia
+- *Sul divano* con N persone → N omini si siedono sul divano
+- *In movimento* con N persone → N omini camminano per la stanza
 - `gatto` (o `cane`) → compare il gatto
 - `vuoto` → la stanza si spegne anche se RuView vede del "rumore"
 

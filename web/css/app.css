@@ -134,7 +134,7 @@ input[type=text] { font: inherit; color: var(--text); background: #151c33; borde
 .report, .live { display: grid; gap: 6px; }
 .report .big { font: 700 28px/1 var(--mono); color: var(--accent); }
 .report .big.meh { color: var(--warn); }
-.prob { display: grid; grid-template-columns: 90px 1fr 44px; gap: 8px; align-items: center; font-size: 12.5px; }
+.prob { display: grid; grid-template-columns: 150px 1fr 40px; gap: 8px; align-items: center; font-size: 12.5px; }
 .prob .track { height: 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
 .prob .track i { display: block; height: 100%; background: var(--accent); border-radius: 4px; transition: width 0.4s; }
 .prob.top b { color: var(--accent); }
