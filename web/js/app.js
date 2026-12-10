@@ -47,7 +47,7 @@ function useDemo(msg) {
 
 function wire(src) {
   src.on('state', onState);
-  src.on('history', (list) => { events = list.slice(-200); renderTimeline(); });
+  src.on('history', (list) => { events = list.slice(-200); renderTimeline(); renderStatus(); });
   src.on('event', onEvent);
   src.on('link', (ok) => { state.link = ok; renderStatus(); });
 }
@@ -72,6 +72,7 @@ function onEvent(e) {
   events.push(e);
   events = events.slice(-200);
   renderTimeline();
+  renderStatus();
   view.flashRoom(e.room);
   toast(describe(e).text);
 }
@@ -92,6 +93,12 @@ function renderStatus() {
   }
   const t = totalPeople();
   $('#total').textContent = t === 0 ? 'casa vuota' : `${t} in casa`;
+  const rooms = Object.values(state.rooms);
+  $('#k-people').textContent = t;
+  $('#k-rooms').textContent = `${rooms.filter((r) => r.online && (r.people > 0 || r.pet)).length}/${ROOMS.length}`;
+  $('#k-nodes').textContent = `${state.nodes.filter((x) => x.status === 'active').length}/${Math.max(state.nodes.length, Object.keys(state.mapping || {}).length)}`;
+  const last = events[events.length - 1];
+  $('#k-last').textContent = last ? new Date(last.ts * 1000).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : '–';
 }
 
 function roomStatusText(def, r) {
@@ -131,7 +138,7 @@ function describe(e) {
     case 'count': return { icon: '#', cls: 'enter', text: `${name}: ${e.people} ${e.people === 1 ? 'persona' : 'persone'}` };
     case 'moving': return { icon: '≈', cls: 'enter', text: `Movimento in ${name}` };
     case 'activity': return { icon: '◆', cls: 'enter', text: `${name}: qualcuno ${say(e.label)}` };
-    case 'pet': return { icon: '🐾', cls: 'enter', text: `${say(e.label).replace(/^./, (c) => c.toUpperCase())} è in ${name}` };
+    case 'pet': return { icon: '', cls: 'pet', text: `${say(e.label).replace(/^./, (c) => c.toUpperCase())} è in ${name}` };
     case 'sensor_offline': return { icon: '!', cls: 'alert', text: `Sensore di ${name} offline` };
     case 'sensor_online': return { icon: '✓', cls: 'enter', text: `Sensore di ${name} di nuovo attivo` };
     default: return { icon: '·', cls: '', text: `${name}: ${e.kind}` };
@@ -156,7 +163,7 @@ function renderTimeline() {
     const { icon, cls, text } = describe(e);
     const li = document.createElement('li');
     li.innerHTML = `<time>${d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}</time>
-      <span class="ic ${cls}">${icon}</span><span class="txt">${text}<small>${ago(e.ts)}</small></span>`;
+      <span class="ic ${cls}"></span><span class="txt">${text}<small>${ago(e.ts)}</small></span>`;
     el.appendChild(li);
   }
   if (!list.length) el.innerHTML = '<li class="day">Nessuna attività registrata</li>';
@@ -177,7 +184,7 @@ function renderLabels() {
     }
     const r = state.rooms[def.id];
     const n = r && r.online ? r.people : 0;
-    const pet = r && r.online && r.pet ? ' 🐾' : '';
+    const pet = r && r.online && r.pet ? ` · ${r.pet}` : '';
     const html = `<span class="dot"></span>${def.name}${n ? ` <span class="count">${n}</span>` : ''}${pet}`;
     if (el._html !== html) { el.innerHTML = html; el._html = html; }
     el.classList.toggle('on', n > 0 || !!pet);

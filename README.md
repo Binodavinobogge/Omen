@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.png" width="160" alt="Omen"></p>
+
 # Omen
 
 **Vede chi c'è in casa, senza telecamere.**
