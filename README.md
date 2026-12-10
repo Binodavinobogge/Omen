@@ -37,7 +37,7 @@ Omen taglia le registrazioni in finestre di 3 secondi, ne ricava ~80 numeri (for
 - `gatto` (o `cane`) → compare il gatto
 - `vuoto` → la stanza si spegne anche se RuView vede del "rumore"
 
-Le pose sono definite in `SPOTS` dentro [`web/js/house.js`](web/js/house.js).
+I posti dove sedersi vengono dai mobili che metti nell'editor della casa.
 
 ## Modalità demo
 
@@ -79,8 +79,18 @@ Variabili utili (in `docker-compose.yml` o in un file `.env`):
 
 ## Personalizzare la casa
 
-- La pianta è in [`web/js/house.js`](web/js/house.js): stanze (rettangoli in metri), porte, finestre e arredi.
-- Quale sensore sta in quale stanza si sceglie dall'app (icona ingranaggio), e viene salvato in `data/mapping.json`.
+Dall'icona a matita in alto si apre l'**editor della casa**, una pianta 2D su una griglia in metri:
+
+- **Stanza**: trascini un rettangolo sulla griglia. Le stanze vicine condividono il muro; i pallini verdi le ridimensionano.
+- **Porta / Finestra**: clicchi su un muro, poi puoi trascinarle lungo il muro o cambiarne la larghezza.
+- **Mobili**: divano, poltrona, letto, tavolo, cucina, vasca e altri. `R` ruota, `Canc` elimina, `Ctrl+Z` annulla.
+- Per ogni stanza scegli nome, pavimento, colore della luce e **quale ESP32** c'è dentro.
+
+Premi **Salva**: la pianta va in `data/layout.json` sul server e la vista 3D si ricostruisce da sola, con alberi e vialetto davanti alla porta d'ingresso. I posti dove gli omini si siedono o si sdraiano (divano, poltrona, letto, sedie, vasca) seguono i mobili che hai messo. In modalità demo la pianta resta salvata nel browser.
+
+![Editor della casa](docs/editor.png)
+
+La casa di esempio è in `DEFAULT_LAYOUT` dentro [`web/js/house.js`](web/js/house.js).
 
 ## Sviluppo senza hardware
 
@@ -99,6 +109,7 @@ RUVIEW_URL=http://127.0.0.1:3100 RUVIEW_TOKEN=test uvicorn server.main:app --por
 | GET | `/api/stream` | aggiornamenti in tempo reale (Server-Sent Events) |
 | GET | `/api/events?limit=100` | cronologia ingressi/uscite |
 | GET/PUT | `/api/mapping` | associazione sensore → stanza |
+| GET/PUT/DELETE | `/api/layout` | pianta della casa (stanze, porte, finestre, mobili); DELETE torna alla casa di esempio |
 | GET | `/api/train` | esempi registrati, risultati e previsione attuale |
 | POST | `/api/train/record` · `/api/train/stop` | avvia (`{node_id, label, seconds}`) o ferma una registrazione |
 | POST | `/api/train/fit` | addestra il modello di un sensore (`{node_id}`) |

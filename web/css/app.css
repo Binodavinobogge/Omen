@@ -42,6 +42,7 @@ button { font: inherit; color: inherit; }
 .icon-btn { width: 36px; height: 36px; border-radius: 9px; border: 1px solid var(--glass-border); background: rgba(255, 255, 255, 0.05);
   display: grid; place-items: center; cursor: pointer; transition: background 0.2s; }
 .icon-btn:hover { background: rgba(255, 255, 255, 0.12); }
+a.icon-btn { color: var(--text); }
 .icon-btn svg { width: 17px; height: 17px; }
 .icon-btn.on { color: var(--accent); border-color: rgba(60, 255, 158, 0.4); }
 

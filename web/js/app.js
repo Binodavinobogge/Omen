@@ -3,12 +3,15 @@ import { People } from './people.js';
 import { Pets } from './pets.js';
 import { TrainingUI } from './training-ui.js';
 import { LiveSource, DemoSource } from './data.js';
-import { ROOMS, LABEL_TEXT } from './house.js';
+import { ROOMS, LABEL_TEXT, setLayout } from './house.js';
+import { loadLayout } from './layout-store.js';
 
 const $ = (s) => document.querySelector(s);
-const roomById = Object.fromEntries(ROOMS.map((r) => [r.id, r]));
+const roomById = new Proxy({}, { get: (_, id) => ROOMS.find((r) => r.id === id) });
 const ICON_PERSON = '<svg viewBox="0 0 24 24"><circle cx="12" cy="7" r="4" fill="currentColor"/><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8" fill="currentColor"/></svg>';
 
+// prima di costruire la scena carichiamo la pianta (dal server o dal browser)
+setLayout((await loadLayout()).layout);
 const view = new HouseScene($('#scene'));
 const people = new People(view.scene, view.blockers);
 const pets = new Pets(view.scene, view.blockers);
@@ -42,6 +45,7 @@ function useDemo(msg) {
   source.start();
   banner(msg);
   $('#mode-link').href = location.pathname;
+  $('#btn-edit').href = 'editor.html?demo=1';
   $('#mode-link').textContent = 'Torna ai dati reali';
 }
 
@@ -50,6 +54,7 @@ function wire(src) {
   src.on('history', (list) => { events = list.slice(-200); renderTimeline(); renderStatus(); });
   src.on('event', onEvent);
   src.on('link', (ok) => { state.link = ok; renderStatus(); });
+  src.on('layout', () => location.reload()); // la pianta è stata modificata dall'editor
 }
 
 // ---------------- stato ----------------

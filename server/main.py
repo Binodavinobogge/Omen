@@ -41,7 +41,16 @@ STALE_SECONDS = float(os.getenv("STALE_SECONDS", "10"))
 MAPPING_FILE = DATA_DIR / "mapping.json"
 EVENTS_FILE = DATA_DIR / "events.jsonl"
 DEFAULT_MAPPING = {"1": "soggiorno"}
-KNOWN_ROOMS = {"soggiorno", "cucina", "camera", "bagno", "ingresso"}
+LAYOUT_FILE = DATA_DIR / "layout.json"
+DEFAULT_ROOMS = {"soggiorno", "cucina", "camera", "bagno", "ingresso"}
+
+
+def known_rooms() -> set[str]:
+    """Stanze della pianta salvata (o della casa di esempio)."""
+    try:
+        return {r["id"] for r in json.loads(LAYOUT_FILE.read_text())["rooms"]}
+    except Exception:
+        return set(DEFAULT_ROOMS)
 SAMPLE_HZ = float(os.getenv("SAMPLE_HZ", "10"))
 # etichette con un significato speciale per l'app
 EMPTY_LABELS = {"vuoto", "vuota", "nessuno", "empty"}
@@ -347,7 +356,7 @@ async def events(limit: int = 100):
 
 @app.get("/api/mapping")
 async def get_mapping():
-    return {"mapping": hub.mapping, "rooms": sorted(KNOWN_ROOMS)}
+    return {"mapping": hub.mapping, "rooms": sorted(known_rooms())}
 
 
 @app.put("/api/mapping")
@@ -358,7 +367,7 @@ async def put_mapping(request: Request):
         raise HTTPException(400, "mapping deve essere un oggetto {node_id: stanza}")
     clean: dict[str, str] = {}
     for k, v in mapping.items():
-        if not str(k).isdigit() or v not in KNOWN_ROOMS:
+        if not str(k).isdigit() or v not in known_rooms():
             raise HTTPException(400, f"valore non valido: {k} -> {v}")
         clean[str(k)] = v
     hub.save_mapping(clean)
@@ -366,6 +375,81 @@ async def put_mapping(request: Request):
     hub.apply_nodes(hub.nodes)
     hub.broadcast(hub.snapshot())
     return {"mapping": clean}
+
+
+# ---------- pianta della casa ----------
+ID_RE = re.compile(r"^[a-z0-9_]{1,24}$")
+
+
+def _num(v, lo=-100.0, hi=100.0) -> float:
+    f = float(v)
+    if not (lo <= f <= hi):
+        raise ValueError("numero fuori scala")
+    return round(f, 3)
+
+
+def validate_layout(body: dict) -> dict:
+    rooms = body.get("rooms")
+    if not isinstance(rooms, list) or not (1 <= len(rooms) <= 40):
+        raise ValueError("servono da 1 a 40 stanze")
+    out_rooms, ids = [], set()
+    for r in rooms:
+        rid = str(r.get("id", ""))
+        if not ID_RE.match(rid) or rid in ids:
+            raise ValueError(f"id stanza non valido o ripetuto: {rid}")
+        ids.add(rid)
+        out_rooms.append({"id": rid, "name": str(r.get("name", rid))[:30], "x": _num(r["x"]), "z": _num(r["z"]),
+                          "w": _num(r["w"], 0.5, 60), "d": _num(r["d"], 0.5, 60),
+                          "floor": str(r.get("floor", "wood"))[:12], "accent": str(r.get("accent", "#ffc46b"))[:9]})
+    def openings(key):
+        lst = body.get(key) or []
+        if len(lst) > 200:
+            raise ValueError(f"troppi elementi in {key}")
+        return [{"axis": "x" if o.get("axis") == "x" else "z", "at": _num(o["at"]), "from": _num(o["from"]), "to": _num(o["to"])} for o in lst]
+    furniture = []
+    for f in (body.get("furniture") or [])[:400]:
+        item = {"t": str(f.get("t", ""))[:16], "x": _num(f["x"]), "z": _num(f["z"]), "r": int(f.get("r", 0)) % 4}
+        for k in ("w", "d"):
+            if k in f:
+                item[k] = _num(f[k], 0.1, 20)
+        if "color" in f:
+            item["color"] = str(f["color"])[:9]
+        if f.get("round"):
+            item["round"] = True
+        furniture.append(item)
+    return {"version": 1, "rooms": out_rooms, "doors": openings("doors"), "windows": openings("windows"), "furniture": furniture}
+
+
+@app.get("/api/layout")
+async def get_layout():
+    try:
+        return {"layout": json.loads(LAYOUT_FILE.read_text())}
+    except Exception:
+        return {"layout": None}  # il browser usa la casa di esempio
+
+
+@app.put("/api/layout")
+async def put_layout(request: Request):
+    try:
+        layout = validate_layout(await request.json())
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(400, f"pianta non valida: {exc}")
+    LAYOUT_FILE.write_text(json.dumps(layout, ensure_ascii=False, indent=1))
+    # toglie i collegamenti a stanze che non esistono più
+    ids = {r["id"] for r in layout["rooms"]}
+    hub.save_mapping({k: v for k, v in hub.mapping.items() if v in ids})
+    hub.rooms.clear()
+    hub.apply_nodes(hub.nodes)
+    hub.broadcast({"type": "layout"})
+    hub.broadcast(hub.snapshot())
+    return {"layout": layout, "mapping": hub.mapping}
+
+
+@app.delete("/api/layout")
+async def reset_layout():
+    LAYOUT_FILE.unlink(missing_ok=True)
+    hub.broadcast({"type": "layout"})
+    return {"layout": None}
 
 
 # ---------- allenamento ----------

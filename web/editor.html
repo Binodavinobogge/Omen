@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <title>Omen · Editor casa</title>
+  <meta name="theme-color" content="#0b1020">
+  <link rel="icon" href="icons/icon-192.png?v=2" type="image/png">
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/editor.css">
+</head>
+<body class="editor">
+  <header class="topbar glass">
+    <div class="brand">
+      <img class="logo" src="icons/icon-192.png?v=2" alt="" width="34" height="34">
+      <div>
+        <h1>OMEN</h1>
+        <p class="tagline">editor della casa</p>
+      </div>
+    </div>
+    <div class="ed-actions">
+      <button id="ed-undo" class="icon-btn" title="Annulla (Ctrl+Z)" aria-label="Annulla">
+        <svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <button id="ed-reset" class="btn ghost small">Casa di esempio</button>
+      <a href="./" id="ed-exit" class="btn ghost small">Esci</a>
+      <button id="ed-save" class="btn small">Salva</button>
+    </div>
+  </header>
+
+  <nav class="ed-tools glass" id="ed-tools">
+    <button data-tool="select" class="on" title="Seleziona e sposta (V)"><svg viewBox="0 0 24 24"><path d="M5 3l14 7-6 2-2 6z" fill="currentColor"/></svg><span>Sposta</span></button>
+    <button data-tool="room" title="Disegna una stanza (S)"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="1" fill="none" stroke="currentColor" stroke-width="2.2"/></svg><span>Stanza</span></button>
+    <button data-tool="door" title="Aggiungi una porta (P)"><svg viewBox="0 0 24 24"><path d="M4 20h16M7 20V5a14 14 0 0 1 13 13" fill="none" stroke="currentColor" stroke-width="2.2"/></svg><span>Porta</span></button>
+    <button data-tool="window" title="Aggiungi una finestra (F)"><svg viewBox="0 0 24 24"><path d="M3 12h18M3 9h18M3 15h18" fill="none" stroke="currentColor" stroke-width="2.2"/></svg><span>Finestra</span></button>
+    <button data-tool="furniture" title="Aggiungi mobili (M)"><svg viewBox="0 0 24 24"><path d="M4 12v6M20 12v6M4 15h16M6 12V8h12v4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/></svg><span>Mobili</span></button>
+  </nav>
+
+  <canvas id="ed-canvas"></canvas>
+  <div id="ed-hint" class="ed-hint glass"></div>
+  <aside id="ed-panel" class="panel glass ed-panel"></aside>
+  <div id="toasts"></div>
+
+  <script type="module" src="js/editor.js"></script>
+</body>
+</html>

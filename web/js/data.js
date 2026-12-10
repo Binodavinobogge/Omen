@@ -1,3 +1,5 @@
+import { ROOMS, SPOTS } from './house.js';
+
 // Sorgenti dati: "live" (dal backend Omen, che legge RuView) e "demo" (simulazione).
 // Entrambe emettono gli stessi messaggi, così il resto dell'app non sa la differenza.
 
@@ -26,6 +28,7 @@ export class LiveSource extends Emitter {
       const msg = JSON.parse(m.data);
       if (msg.type === 'state') this.emit('state', msg);
       else if (msg.type === 'event') this.emit('event', msg.event);
+      else if (msg.type === 'layout') this.emit('layout');
     };
     this.es.onerror = () => this.emit('link', false);
     this.es.onopen = () => this.emit('link', true);
@@ -43,26 +46,20 @@ export class LiveSource extends Emitter {
 // ---------------- DEMO ----------------
 // Una famiglia simulata di 3 persone che si sposta per casa: perfetta per il portfolio
 // o per provare l'app senza sensori.
-const ROOM_IDS = ['soggiorno', 'cucina', 'camera', 'bagno', 'ingresso'];
-const NEIGHBORS = {
-  soggiorno: ['cucina', 'camera', 'ingresso', 'soggiorno'],
-  cucina: ['soggiorno', 'camera', 'ingresso', 'cucina'],
-  camera: ['soggiorno', 'bagno', 'cucina', 'camera'],
-  bagno: ['camera'],
-  ingresso: ['soggiorno', 'cucina', 'out'],
-  out: ['ingresso'],
-};
+let ROOM_IDS = [];
 
 export class DemoSource extends Emitter {
   constructor() {
     super();
     this.kind = 'demo';
+    ROOM_IDS = ROOMS.map((r) => r.id);
+    const pick = (i) => ROOM_IDS[i % ROOM_IDS.length];
     this.residents = [
-      { name: 'A', room: 'soggiorno', moving: false },
-      { name: 'B', room: 'cucina', moving: true },
-      { name: 'C', room: 'camera', moving: false },
+      { name: 'A', room: pick(0), moving: false },
+      { name: 'B', room: pick(1), moving: true },
+      { name: 'C', room: pick(2), moving: false },
     ];
-    this.cat = { room: 'soggiorno' };
+    this.cat = { room: pick(0) };
     this.rooms = {};
   }
 
@@ -70,7 +67,8 @@ export class DemoSource extends Emitter {
     // un po' di cronologia finta, per riempire la timeline
     const now = Date.now() / 1000;
     const hist = [];
-    const sample = [['ingresso', 'enter'], ['ingresso', 'leave'], ['cucina', 'enter'], ['soggiorno', 'enter'], ['bagno', 'enter'], ['bagno', 'leave'], ['camera', 'enter'], ['cucina', 'moving']];
+    const R = (i) => ROOM_IDS[i % ROOM_IDS.length];
+    const sample = [[R(4), 'enter'], [R(4), 'leave'], [R(1), 'enter'], [R(0), 'enter'], [R(3), 'enter'], [R(3), 'leave'], [R(2), 'enter'], [R(1), 'moving']];
     sample.forEach(([room, kind], i) => hist.push({ ts: now - (sample.length - i) * 410, room, kind, people: kind === 'leave' ? 0 : 1 }));
     this.emit('history', hist);
     this._recompute(true);
@@ -80,13 +78,13 @@ export class DemoSource extends Emitter {
   _tick() {
     for (const r of this.residents) {
       if (Math.random() < 0.18) {
-        const opts = NEIGHBORS[r.room];
-        r.room = opts[Math.floor(Math.random() * opts.length)];
+        const opts = [...ROOM_IDS, 'out'];
+        r.room = r.room === 'out' || Math.random() < 0.9 ? opts[Math.floor(Math.random() * (opts.length - 1))] : 'out';
       }
       if (Math.random() < 0.3) r.moving = !r.moving;
     }
     if (Math.random() < 0.15) {
-      const opts = ['soggiorno', 'camera', 'cucina', null];
+      const opts = [...ROOM_IDS, null];
       this.cat.room = opts[Math.floor(Math.random() * opts.length)];
     }
     this._recompute(false);
@@ -98,11 +96,11 @@ export class DemoSource extends Emitter {
     for (const id of ROOM_IDS) {
       const here = this.residents.filter((r) => r.room === id);
       const motion = here.length === 0 ? 'absent' : (here.some((r) => r.moving) ? 'moving' : 'still');
-      const SEAT = { soggiorno: 'divano', cucina: 'tavolo', camera: 'letto' };
+      const seats = SPOTS[id] ? Object.keys(SPOTS[id]) : [];
       next[id] = {
         room: id, node_id: ROOM_IDS.indexOf(id) + 1, online: true,
         people: here.length, motion,
-        activity: motion === 'still' ? (SEAT[id] || null) : null,
+        activity: motion === 'still' && seats.length ? seats[0] : null,
         pet: this.cat.room === id ? 'gatto' : null,
         since: this.rooms[id]?.since ?? now,
       };
