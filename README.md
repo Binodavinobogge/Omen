@@ -63,7 +63,7 @@ docker run -d --name omen --restart unless-stopped --network host \
   -v "$PWD/data:/data" -v "$PWD/ruview-token.txt:/run/secrets/ruview_token:ro" omen
 ```
 
-Per aggiornare dopo un `git pull`: `docker build -t omen . && docker rm -f omen` e poi di nuovo il `docker run`.
+Per aggiornare in un colpo solo: `./aggiorna.sh` (scarica, ricostruisce e riavvia).
 
 Poi apri `http://<ip-del-server>:8088` dal telefono e aggiungilo alla schermata Home.
 
