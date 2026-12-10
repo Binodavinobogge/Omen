@@ -320,6 +320,16 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="Omen", lifespan=lifespan, docs_url=None, redoc_url=None)
 
 
+@app.middleware("http")
+async def no_stale_files(request: Request, call_next):
+    # il browser deve sempre ricontrollare i file dell'app (ETag), così dopo un
+    # aggiornamento non mescola versioni vecchie e nuove dei moduli JavaScript
+    response = await call_next(request)
+    if not request.url.path.startswith("/api/stream"):
+        response.headers.setdefault("Cache-Control", "no-cache")
+    return response
+
+
 @app.get("/api/health")
 async def health():
     return {"ok": True, "ruview": hub.connected, "error": hub.error}
